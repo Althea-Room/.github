@@ -13,6 +13,7 @@
 //   node .github/scripts/check-migration-safety.mjs --base <git-ref>   # files changed since base
 //   node .github/scripts/check-migration-safety.mjs --all              # every file in migrations/
 //   node .github/scripts/check-migration-safety.mjs file.sql ...       # given files (treated as new)
+/* global console, process */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
