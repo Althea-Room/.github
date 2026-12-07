@@ -73,6 +73,9 @@ case "$ACTION" in
   deploy-stdin)
     IFS= read -r GHCR_TOKEN || true
     if [[ -n "${GHCR_TOKEN:-}" ]]; then
+      DOCKER_CONFIG=$(mktemp -d /tmp/althea-docker.XXXXXX)
+      export DOCKER_CONFIG
+      trap 'rm -rf "$DOCKER_CONFIG"' EXIT
       printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u x-access-token --password-stdin >/dev/null
     fi
     ACTION="deploy"
@@ -120,36 +123,42 @@ case "$ACTION" in
       done
     fi
 
+    SVC_PORT=$(read_env_var PORT "$(default_port)")
+    SVC_HOST=$(read_env_var HOST "127.0.0.1")
+    if [[ "$SVC_HOST" == "0.0.0.0" || "$SVC_HOST" == "::" ]]; then
+      SVC_HOST="127.0.0.1"
+    fi
+    HEALTH_CMD="wget -qO- http://${SVC_HOST}:${SVC_PORT}/health/ready >/dev/null 2>&1 || wget -qO- http://${SVC_HOST}:${SVC_PORT}/readyz >/dev/null 2>&1 || exit 1"
+
     case "$SERVICE" in
       core)
         docker run -d --init --name "${SERVICE}-prod" --restart unless-stopped \
+          --health-cmd "$HEALTH_CMD" --health-interval 10s --health-timeout 3s --health-retries 3 \
           --tmpfs /run/althea-core-backend-metrics:rw,uid=1000,gid=1000,mode=0755 \
           --entrypoint node "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
           --network host "$IMAGE_REF" dist/server.js
         ;;
       life)
         docker run -d --init --name "${SERVICE}-prod" --restart unless-stopped \
+          --health-cmd "$HEALTH_CMD" --health-interval 10s --health-timeout 3s --health-retries 3 \
           --entrypoint node "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
           --network host "$IMAGE_REF" dist/apps/api/src/main.js
         ;;
       focus)
         docker run -d --init --name "${SERVICE}-prod" --restart unless-stopped \
+          --health-cmd "$HEALTH_CMD" --health-interval 10s --health-timeout 3s --health-retries 3 \
           --tmpfs /run/althea-focus-backend-metrics:rw,uid=1000,gid=1000,mode=0755 \
           --entrypoint node "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
           --network host "$IMAGE_REF" dist/server.js
         ;;
       *)
         docker run -d --init --name "${SERVICE}-prod" --restart unless-stopped \
+          --health-cmd "$HEALTH_CMD" --health-interval 10s --health-timeout 3s --health-retries 3 \
           "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
           --network host "$IMAGE_REF"
         ;;
     esac
 
-    SVC_PORT=$(read_env_var PORT "$(default_port)")
-    SVC_HOST=$(read_env_var HOST "127.0.0.1")
-    if [[ "$SVC_HOST" == "0.0.0.0" || "$SVC_HOST" == "::" ]]; then
-      SVC_HOST="127.0.0.1"
-    fi
     for _ in $(seq 1 30); do
       if docker exec "${SERVICE}-prod" wget -qO- "http://${SVC_HOST}:${SVC_PORT}/health/ready" >/dev/null 2>&1 \
         || docker exec "${SERVICE}-prod" wget -qO- "http://${SVC_HOST}:${SVC_PORT}/readyz" >/dev/null 2>&1; then
