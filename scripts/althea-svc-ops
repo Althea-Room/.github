@@ -119,17 +119,17 @@ case "$ACTION" in
 
     case "$SERVICE" in
       life)
-        docker run -d --name "${SERVICE}-prod" --restart unless-stopped \
+        docker run -d --init --name "${SERVICE}-prod" --restart unless-stopped \
           --entrypoint node "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
           --network host "$IMAGE_REF" dist/apps/api/src/main.js
         ;;
       focus)
-        docker run -d --name "${SERVICE}-prod" --restart unless-stopped \
+        docker run -d --init --name "${SERVICE}-prod" --restart unless-stopped \
           --entrypoint node "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
           --network host "$IMAGE_REF" dist/server.js
         ;;
       *)
-        docker run -d --name "${SERVICE}-prod" --restart unless-stopped \
+        docker run -d --init --name "${SERVICE}-prod" --restart unless-stopped \
           "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
           --network host "$IMAGE_REF"
         ;;
