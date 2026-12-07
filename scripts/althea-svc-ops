@@ -26,25 +26,71 @@ require_digest() {
   fi
 }
 
+read_env_var() {
+  local key="$1"
+  local default_val="${2:-}"
+  if [[ -f "$ENV_FILE" ]]; then
+    local val
+    val=$(grep -E "^${key}=" "$ENV_FILE" | tail -n 1 | cut -d= -f2- | sed -e "s/^['\"]//" -e "s/['\"]$//") || true
+    if [[ -n "$val" ]]; then
+      printf '%s' "$val"
+      return 0
+    fi
+  fi
+  printf '%s' "$default_val"
+}
+
+default_migrate_cmd() {
+  case "$SERVICE" in
+    core) echo "npm run db:migrate:all" ;;
+    life) echo "npm run db:migrate" ;;
+    website|mind|tale) echo "node dist/db/migrateCli.js" ;;
+    *) echo "" ;;
+  esac
+}
+
+ghcr_login_if_configured() {
+  if [[ -r /etc/althea/ghcr-pull.token ]]; then
+    local user
+    user=$(read_env_var GHCR_PULL_USER "x-access-token")
+    docker login ghcr.io -u "$user" --password-stdin < /etc/althea/ghcr-pull.token >/dev/null
+  fi
+}
+
 case "$ACTION" in
   deploy)
     require_digest "$IMAGE_REF"
     [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid SHA: $SOURCE_SHA" >&2; exit 1; }
+    [[ -f "$ENV_FILE" ]] || { echo "Missing env file: $ENV_FILE" >&2; exit 1; }
+
+    ghcr_login_if_configured
     docker pull "$IMAGE_REF"
-    docker run --rm --env-file "$ENV_FILE" "$IMAGE_REF" node dist/db/migrateCli.js
+
+    MIGRATE_CMD=$(read_env_var MIGRATE_CMD "$(default_migrate_cmd)")
+    if [[ -n "$MIGRATE_CMD" && "$(read_env_var SKIP_MIGRATE false)" != "true" ]]; then
+      docker run --rm --network host --env-file "$ENV_FILE" "$IMAGE_REF" sh -lc "$MIGRATE_CMD"
+    fi
 
     if docker ps -a --format '{{.Names}}' | grep -qx "${SERVICE}-prod"; then
       docker rm -f "${SERVICE}-prev" 2>/dev/null || true
       docker rename "${SERVICE}-prod" "${SERVICE}-prev" || true
       docker stop "${SERVICE}-prev" 2>/dev/null || true
+    else
+      for unit in "althea-${SERVICE}-backend.service" "althea-candidate-${SERVICE}.service" "althea-${SERVICE}.service"; do
+        if systemctl is-active --quiet "$unit" 2>/dev/null; then
+          systemctl stop "$unit"
+        fi
+      done
     fi
 
     docker run -d --name "${SERVICE}-prod" --restart unless-stopped \
       --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
       --network host "$IMAGE_REF"
 
-    for i in $(seq 1 30); do
-      if docker exec "${SERVICE}-prod" wget -qO- http://127.0.0.1:"${PORT:-4000}"/health/ready >/dev/null 2>&1; then
+    SVC_PORT=$(read_env_var PORT "4000")
+    for _ in $(seq 1 30); do
+      if docker exec "${SERVICE}-prod" wget -qO- "http://127.0.0.1:${SVC_PORT}/health/ready" >/dev/null 2>&1 \
+        || docker exec "${SERVICE}-prod" wget -qO- "http://127.0.0.1:${SVC_PORT}/readyz" >/dev/null 2>&1; then
         printf '%s %s\n' "$SOURCE_SHA" "$IMAGE_REF" >> "${STATE_DIR}/history"
         tail -n 3 "${STATE_DIR}/history" > "${STATE_DIR}/history.tmp" && mv "${STATE_DIR}/history.tmp" "${STATE_DIR}/history"
         echo "deployed $SOURCE_SHA ($IMAGE_REF)"
@@ -52,7 +98,12 @@ case "$ACTION" in
       fi
       sleep 1
     done
-    echo "Health check failed for ${SERVICE}-prod" >&2
+
+    echo "Health check failed for ${SERVICE}-prod; rolling back" >&2
+    docker rm -f "${SERVICE}-prod" 2>/dev/null || true
+    if docker ps -a --format '{{.Names}}' | grep -qx "${SERVICE}-prev"; then
+      docker rename "${SERVICE}-prev" "${SERVICE}-prod" && docker start "${SERVICE}-prod" || true
+    fi
     exit 1
     ;;
 
