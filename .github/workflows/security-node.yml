@@ -5,7 +5,7 @@ on:
     inputs:
       node_version:
         type: string
-        default: '22'
+        default: '24'
       runs_on:
         type: string
         default: '["ubuntu-latest"]'
