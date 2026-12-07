@@ -125,6 +125,7 @@ case "$ACTION" in
         ;;
       focus)
         docker run -d --init --name "${SERVICE}-prod" --restart unless-stopped \
+          --tmpfs /run/althea-focus-backend-metrics:rw,uid=1000,gid=1000,mode=0755 \
           --entrypoint node "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
           --network host "$IMAGE_REF" dist/server.js
         ;;
