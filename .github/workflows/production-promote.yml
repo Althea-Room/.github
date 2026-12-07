@@ -1,0 +1,79 @@
+name: Reusable Production Promote (Digest)
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        required: true
+        type: string
+      ops_user:
+        required: true
+        type: string
+      vps_host:
+        required: true
+        type: string
+      vps_host_key:
+        required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
+      image_ref:
+        required: true
+        type: string
+      runs_on:
+        type: string
+        default: '["self-hosted", "Linux", "X64", "althea-ci"]'
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Deploy digest to production
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Validate digest reference
+        env:
+          IMAGE_REF: ${{ inputs.image_ref }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$IMAGE_REF" =~ ^ghcr\.io/althea-room/[a-z0-9-]+@sha256:[0-9a-f]{64}$ ]]
+
+      - name: Configure pinned SSH environment
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          VPS_HOST: ${{ inputs.vps_host }}
+          VPS_HOST_KEY: ${{ inputs.vps_host_key }}
+          OPS_USER: ${{ inputs.ops_user }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_KEY"
+          test -n "$VPS_HOST_KEY"
+          printf '%s\n' "$VPS_HOST_KEY" | grep -Fq "$VPS_HOST"
+          install -m 600 /dev/null "$RUNNER_TEMP/althea_known_hosts"
+          printf '%s\n' "$VPS_HOST_KEY" > "$RUNNER_TEMP/althea_known_hosts"
+          install -m 600 /dev/null "$RUNNER_TEMP/althea_ops_key"
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/althea_ops_key"
+          {
+            echo "SSH_OPTS=-i $RUNNER_TEMP/althea_ops_key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/althea_known_hosts -o ConnectTimeout=15"
+            echo "OPS_TARGET=${OPS_USER}@${VPS_HOST}"
+          } >> "$GITHUB_ENV"
+
+      - name: Deploy image digest via althea-svc-ops
+        env:
+          SERVICE: ${{ inputs.service }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          IMAGE_REF: ${{ inputs.image_ref }}
+        run: |
+          set -euo pipefail
+          ssh $SSH_OPTS "$OPS_TARGET" "sudo /usr/local/sbin/althea-svc-ops $SERVICE deploy $SOURCE_SHA $IMAGE_REF"
+          ssh $SSH_OPTS "$OPS_TARGET" "sudo /usr/local/sbin/althea-svc-ops $SERVICE health"
+
+      - name: Remove deployment credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/althea_known_hosts" "$RUNNER_TEMP/althea_ops_key"

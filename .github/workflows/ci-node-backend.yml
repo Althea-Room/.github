@@ -1,0 +1,190 @@
+name: Reusable Node 22 Fastify backend CI
+
+# Draft of the shared workflow from runbook Part 4, tried on Mind first. Lives in Mind for now so
+# it can be called as ./.github/workflows/ci-node-backend.yml; move it to Althea-Room/.github once
+# a second backend uses it. Mind's own ci.yml does NOT call it yet, because the production
+# promotion gate matches CI job names ("Database Migrations & Tests" etc.).
+#
+# Changes from the runbook draft:
+#   - `${{ inputs.db_url_env }}: ...` as an env KEY is not evaluated by GitHub; the DB URL is
+#     exported in the shell for every name in `db_url_envs` instead.
+#   - the DDL guard is a tested Node script (grep -P lookahead + `-rnE ... -P` mixed flags in the
+#     draft would not run), it allows indexes on tables created in the same file, and it fails
+#     when an applied migration file is edited.
+#   - the second db:migrate run must report "nothing to apply" (`migrate_noop_pattern`).
+#   - Redis is started only when `needs_redis` is true (service containers cannot be conditional).
+
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        default: '["ubuntu-latest"]'
+      db_url_envs:
+        description: Space-separated env names that receive the CI database URL
+        type: string
+        default: DATABASE_URL
+      migrate_command:
+        type: string
+        default: npm run db:migrate
+      migrate_noop_pattern:
+        description: Regex the SECOND migrate run must print (nothing applied)
+        type: string
+        default: 'up to date|No migrations|nothing to migrate'
+      migration_safety_script:
+        description: Path in the caller repo; copy .github/scripts/check-migration-safety.mjs from althea-mind-backend
+        type: string
+        default: .github/scripts/check-migration-safety.mjs
+      test_command:
+        type: string
+        default: npm test
+      needs_redis:
+        type: boolean
+        default: false
+      openapi_check:
+        type: string
+        default: ''
+      image_name:
+        description: GHCR image name; empty skips the image build
+        type: string
+        default: ''
+    outputs:
+      image:
+        description: ghcr.io/<owner>/<image_name>@sha256:... (main pushes only)
+        value: ${{ jobs.build-image.outputs.image }}
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: althea_ci
+          POSTGRES_USER: althea_ci
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U althea_ci -d althea_ci"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      NODE_ENV: test
+      APP_ENV: test
+      RUN_DB_TESTS: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Point every DB URL at the CI database
+        env:
+          DB_URL_ENVS: ${{ inputs.db_url_envs }}
+          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          url="postgres://althea_ci:ci-only-password@127.0.0.1:${PG_PORT}/althea_ci"
+          for name in $DB_URL_ENVS; do
+            [[ "$name" =~ ^[A-Z_][A-Z0-9_]*$ ]] || { echo "::error::bad env name $name"; exit 1; }
+            echo "$name=$url" >> "$GITHUB_ENV"
+          done
+
+      - name: Start Redis
+        if: inputs.needs_redis
+        run: |
+          docker run -d --name ci-redis -p 127.0.0.1::6379 --health-cmd "redis-cli ping" --health-interval 2s redis:7-alpine
+          for i in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' ci-redis)" = healthy ] && break; sleep 1; done
+          echo "REDIS_URL=redis://127.0.0.1:$(docker port ci-redis 6379/tcp | head -1 | cut -d: -f2)" >> "$GITHUB_ENV"
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+
+      - name: Block unsafe migrations (Expand-Contract guard)
+        env:
+          SCRIPT: ${{ inputs.migration_safety_script }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          [ -f "$SCRIPT" ] || { echo "::error::$SCRIPT missing; copy it from althea-mind-backend"; exit 1; }
+          base=""
+          if [ "$EVENT_NAME" = pull_request ]; then base="$PR_BASE_SHA"
+          elif [ -n "${PUSH_BEFORE_SHA:-}" ] && [ "$PUSH_BEFORE_SHA" != 0000000000000000000000000000000000000000 ]; then base="$PUSH_BEFORE_SHA"; fi
+          if [ -n "$base" ]; then node "$SCRIPT" --base "$base"; else node "$SCRIPT" --all; fi
+
+      - name: Run migrations twice (idempotency)
+        env:
+          MIGRATE: ${{ inputs.migrate_command }}
+          NOOP: ${{ inputs.migrate_noop_pattern }}
+        run: |
+          set -euo pipefail
+          bash -c "$MIGRATE"
+          second=$(bash -c "$MIGRATE" 2>&1)
+          echo "$second"
+          echo "$second" | grep -Eqi "$NOOP" || { echo "::error::second migrate run did not report a no-op"; exit 1; }
+
+      - name: OpenAPI contract check
+        if: inputs.openapi_check != ''
+        env:
+          CHECK: ${{ inputs.openapi_check }}
+        run: bash -c "$CHECK"
+
+      - name: Unit + DB tests
+        env:
+          TEST: ${{ inputs.test_command }}
+        run: bash -c "$TEST"
+
+  build-image:
+    needs: verify
+    if: inputs.image_name != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: name
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          push: true
+          provenance: false
+          tags: ${{ steps.name.outputs.repo }}:sha-${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - id: ref
+        env:
+          REPO: ${{ steps.name.outputs.repo }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "image=$REPO@$DIGEST" >> "$GITHUB_OUTPUT"

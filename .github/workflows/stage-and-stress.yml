@@ -1,0 +1,95 @@
+name: Reusable Stage and Stress
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        required: true
+        type: string
+      dockerfile:
+        type: string
+        default: Dockerfile
+      docker_target:
+        type: string
+        default: prod
+      k6_script:
+        type: string
+        default: scripts/k6/smoke.js
+      staging_url:
+        required: true
+        type: string
+      runs_on:
+        type: string
+        default: '["self-hosted", "Linux", "X64", "althea-ci"]'
+    outputs:
+      image_ref:
+        description: Immutable GHCR image@sha256:... tested in staging
+        value: ${{ jobs.build-image.outputs.image_ref }}
+
+permissions: {}
+
+jobs:
+  build-image:
+    name: Build image (GHCR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_ref: ${{ steps.meta.outputs.image_ref }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: ${{ inputs.dockerfile }}
+          target: ${{ inputs.docker_target }}
+          push: true
+          tags: |
+            ghcr.io/althea-room/${{ inputs.service }}:sha-${{ github.sha }}
+            ghcr.io/althea-room/${{ inputs.service }}:prod-candidate-${{ github.sha }}
+      - id: meta
+        env:
+          SVC: ${{ inputs.service }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          ref="ghcr.io/althea-room/${SVC}@${DIGEST}"
+          echo "image_ref=${ref}" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$ref" > image-ref.txt
+          printf 'Image: `%s`\n' "$ref" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image-ref
+          path: image-ref.txt
+          retention-days: 30
+
+  stress:
+    name: k6 staging gate
+    needs: build-image
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Run k6 against staging
+        env:
+          TARGET_URL: ${{ inputs.staging_url }}
+          K6_SCRIPT: ${{ inputs.k6_script }}
+        run: |
+          docker run --rm --network host -v "$PWD:/work" -w /work \
+            -e TARGET_URL="$TARGET_URL" \
+            grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e \
+            run "$K6_SCRIPT"
