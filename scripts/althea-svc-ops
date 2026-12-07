@@ -102,7 +102,7 @@ case "$ACTION" in
       MIGRATE_ENV_FILE="/etc/althea/${SERVICE}-migrate.env"
     fi
     if [[ -n "$MIGRATE_CMD" && "$(read_env_var SKIP_MIGRATE false)" != "true" ]]; then
-      docker run --rm --network host "${EXTRA_MOUNTS[@]}" --env-file "$MIGRATE_ENV_FILE" "$IMAGE_REF" sh -lc "$MIGRATE_CMD"
+      docker run --rm --network host --entrypoint /bin/sh "${EXTRA_MOUNTS[@]}" --env-file "$MIGRATE_ENV_FILE" "$IMAGE_REF" -c "$MIGRATE_CMD"
     fi
 
     if docker ps -a --format '{{.Names}}' | grep -qx "${SERVICE}-prod"; then
@@ -117,9 +117,23 @@ case "$ACTION" in
       done
     fi
 
-    docker run -d --name "${SERVICE}-prod" --restart unless-stopped \
-      "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
-      --network host "$IMAGE_REF"
+    case "$SERVICE" in
+      life)
+        docker run -d --name "${SERVICE}-prod" --restart unless-stopped \
+          --entrypoint node "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
+          --network host "$IMAGE_REF" dist/apps/api/src/main.js
+        ;;
+      focus)
+        docker run -d --name "${SERVICE}-prod" --restart unless-stopped \
+          --entrypoint node "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
+          --network host "$IMAGE_REF" dist/server.js
+        ;;
+      *)
+        docker run -d --name "${SERVICE}-prod" --restart unless-stopped \
+          "${EXTRA_MOUNTS[@]}" --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
+          --network host "$IMAGE_REF"
+        ;;
+    esac
 
     SVC_PORT=$(read_env_var PORT "$(default_port)")
     SVC_HOST=$(read_env_var HOST "127.0.0.1")
