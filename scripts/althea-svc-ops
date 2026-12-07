@@ -111,9 +111,13 @@ case "$ACTION" in
       --network host "$IMAGE_REF"
 
     SVC_PORT=$(read_env_var PORT "$(default_port)")
+    SVC_HOST=$(read_env_var HOST "127.0.0.1")
+    if [[ "$SVC_HOST" == "0.0.0.0" || "$SVC_HOST" == "::" ]]; then
+      SVC_HOST="127.0.0.1"
+    fi
     for _ in $(seq 1 30); do
-      if docker exec "${SERVICE}-prod" wget -qO- "http://127.0.0.1:${SVC_PORT}/health/ready" >/dev/null 2>&1 \
-        || docker exec "${SERVICE}-prod" wget -qO- "http://127.0.0.1:${SVC_PORT}/readyz" >/dev/null 2>&1; then
+      if docker exec "${SERVICE}-prod" wget -qO- "http://${SVC_HOST}:${SVC_PORT}/health/ready" >/dev/null 2>&1 \
+        || docker exec "${SERVICE}-prod" wget -qO- "http://${SVC_HOST}:${SVC_PORT}/readyz" >/dev/null 2>&1; then
         printf '%s %s\n' "$SOURCE_SHA" "$IMAGE_REF" >> "${STATE_DIR}/history"
         tail -n 3 "${STATE_DIR}/history" > "${STATE_DIR}/history.tmp" && mv "${STATE_DIR}/history.tmp" "${STATE_DIR}/history"
         echo "deployed $SOURCE_SHA ($IMAGE_REF)"
