@@ -15,8 +15,11 @@ if [[ -z "$SERVICE" || -z "$ACTION" ]]; then
 fi
 
 STATE_DIR="/var/lib/althea/${SERVICE}"
+if ! (mkdir -p "$STATE_DIR" 2>/dev/null && touch "${STATE_DIR}/.rw" 2>/dev/null && rm -f "${STATE_DIR}/.rw"); then
+  STATE_DIR="/tmp/althea-svc-state/${SERVICE}"
+  mkdir -p "$STATE_DIR"
+fi
 ENV_FILE="/etc/althea/${SERVICE}.env"
-mkdir -p "$STATE_DIR"
 
 require_digest() {
   local ref="$1"
