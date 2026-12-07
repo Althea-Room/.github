@@ -49,6 +49,18 @@ default_migrate_cmd() {
   esac
 }
 
+default_port() {
+  case "$SERVICE" in
+    core) echo "4000" ;;
+    focus) echo "4001" ;;
+    website) echo "4002" ;;
+    life) echo "4100" ;;
+    mind) echo "4200" ;;
+    tale) echo "4300" ;;
+    *) echo "4000" ;;
+  esac
+}
+
 ghcr_login_if_configured() {
   if [[ -r /etc/althea/ghcr-pull.token ]]; then
     local user
@@ -98,7 +110,7 @@ case "$ACTION" in
       --env-file "$ENV_FILE" -e "GIT_SHA=${SOURCE_SHA}" -e "IMAGE_DIGEST=${IMAGE_REF}" \
       --network host "$IMAGE_REF"
 
-    SVC_PORT=$(read_env_var PORT "4000")
+    SVC_PORT=$(read_env_var PORT "$(default_port)")
     for _ in $(seq 1 30); do
       if docker exec "${SERVICE}-prod" wget -qO- "http://127.0.0.1:${SVC_PORT}/health/ready" >/dev/null 2>&1 \
         || docker exec "${SERVICE}-prod" wget -qO- "http://127.0.0.1:${SVC_PORT}/readyz" >/dev/null 2>&1; then
