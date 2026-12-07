@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      packages: read
     steps:
       - name: Validate digest reference
         env:
@@ -69,9 +70,10 @@ jobs:
           SERVICE: ${{ inputs.service }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           IMAGE_REF: ${{ inputs.image_ref }}
+          GHCR_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ssh $SSH_OPTS "$OPS_TARGET" "sudo /usr/local/sbin/althea-svc-ops $SERVICE deploy $SOURCE_SHA $IMAGE_REF"
+          printf '%s\n' "$GHCR_TOKEN" | ssh $SSH_OPTS "$OPS_TARGET" "sudo /usr/local/sbin/althea-svc-ops $SERVICE deploy-stdin $SOURCE_SHA $IMAGE_REF"
           ssh $SSH_OPTS "$OPS_TARGET" "sudo /usr/local/sbin/althea-svc-ops $SERVICE health"
 
       - name: Remove deployment credentials

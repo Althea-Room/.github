@@ -58,6 +58,13 @@ ghcr_login_if_configured() {
 }
 
 case "$ACTION" in
+  deploy-stdin)
+    IFS= read -r GHCR_TOKEN || true
+    if [[ -n "${GHCR_TOKEN:-}" ]]; then
+      printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u x-access-token --password-stdin >/dev/null
+    fi
+    ACTION="deploy"
+    ;&
   deploy)
     require_digest "$IMAGE_REF"
     [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid SHA: $SOURCE_SHA" >&2; exit 1; }
