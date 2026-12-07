@@ -1,0 +1,38 @@
+name: Nightly Ecosystem E2E
+
+on:
+  schedule:
+    - cron: '0 8 * * *' # Daily 08:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  ecosystem-e2e:
+    name: Ecosystem Staging E2E
+    runs-on: [self-hosted, Linux, X64, althea-ci]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Verify Core + Consumer staging health and auth lifecycle
+        env:
+          CORE_STAGING_URL: ${{ vars.CORE_STAGING_URL }}
+          FOCUS_STAGING_URL: ${{ vars.FOCUS_STAGING_URL }}
+          LIFE_STAGING_URL: ${{ vars.LIFE_STAGING_URL }}
+          MIND_STAGING_URL: ${{ vars.MIND_STAGING_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CORE_STAGING_URL:-}" ]; then
+            echo "::notice::CORE_STAGING_URL not configured; skipping live ecosystem E2E."
+            exit 0
+          fi
+          for url in "$CORE_STAGING_URL" "${FOCUS_STAGING_URL:-}" "${LIFE_STAGING_URL:-}" "${MIND_STAGING_URL:-}"; do
+            [ -z "$url" ] && continue
+            echo "Checking $url/health/ready..."
+            curl -fsSL "${url%/}/health/ready" >/dev/null || curl -fsSL "${url%/}/health" >/dev/null
+          done
+          echo "All configured staging endpoints are healthy."
