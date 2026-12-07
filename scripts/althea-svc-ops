@@ -92,6 +92,9 @@ case "$ACTION" in
     if [[ -d /etc/althea-candidates ]]; then
       EXTRA_MOUNTS+=(-v /etc/althea-candidates:/etc/althea-candidates:ro)
     fi
+    if [[ -d /etc/althea-db-targets ]]; then
+      EXTRA_MOUNTS+=(-v /etc/althea-db-targets:/etc/althea-db-targets:ro)
+    fi
 
     MIGRATE_CMD=$(read_env_var MIGRATE_CMD "$(default_migrate_cmd)")
     MIGRATE_ENV_FILE="$ENV_FILE"
@@ -135,6 +138,7 @@ case "$ACTION" in
     done
 
     echo "Health check failed for ${SERVICE}-prod; rolling back" >&2
+    docker logs --tail 25 "${SERVICE}-prod" >&2 || true
     docker rm -f "${SERVICE}-prod" 2>/dev/null || true
     if docker ps -a --format '{{.Names}}' | grep -qx "${SERVICE}-prev"; then
       docker rename "${SERVICE}-prev" "${SERVICE}-prod" && docker start "${SERVICE}-prod" || true
