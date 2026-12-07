@@ -28,7 +28,11 @@ jobs:
         with:
           node-version: ${{ inputs.node_version }}
           cache: npm
+          registry-url: https://npm.pkg.github.com
+          scope: '@althea-room'
       - run: npm ci
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm test -- --coverage
       - uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0
         env:
