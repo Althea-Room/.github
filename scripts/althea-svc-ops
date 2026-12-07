@@ -74,8 +74,12 @@ case "$ACTION" in
     docker pull "$IMAGE_REF"
 
     MIGRATE_CMD=$(read_env_var MIGRATE_CMD "$(default_migrate_cmd)")
+    MIGRATE_ENV_FILE="$ENV_FILE"
+    if [[ -f "/etc/althea/${SERVICE}-migrate.env" ]]; then
+      MIGRATE_ENV_FILE="/etc/althea/${SERVICE}-migrate.env"
+    fi
     if [[ -n "$MIGRATE_CMD" && "$(read_env_var SKIP_MIGRATE false)" != "true" ]]; then
-      docker run --rm --network host --env-file "$ENV_FILE" "$IMAGE_REF" sh -lc "$MIGRATE_CMD"
+      docker run --rm --network host --env-file "$MIGRATE_ENV_FILE" "$IMAGE_REF" sh -lc "$MIGRATE_CMD"
     fi
 
     if docker ps -a --format '{{.Names}}' | grep -qx "${SERVICE}-prod"; then
