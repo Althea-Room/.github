@@ -28,6 +28,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: stage-${{ inputs.service }}
+  cancel-in-progress: false
+
 jobs:
   build-image:
     name: Build image (GHCR)
