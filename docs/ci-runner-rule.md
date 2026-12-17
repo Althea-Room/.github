@@ -44,3 +44,11 @@ Before adding or modifying any workflow under `.github/workflows/`, verify that 
 - Verify SonarQube Compute Engine (CE) queue and `sonarqube-runner` health when diagnosing slow or backed-up analysis jobs:
   - Ensure `althea-sonar-ce-proxy.service` and `althea-vps2-ci-gate.service` on the SonarQube/CI VPS (`ovh-01593825` / `althea-ci-sonar`) are active and not holding stale/orphaned scanner processes or CI-gate waiters.
   - Reusable Node SonarQube workflow ([`.github/workflows/sonar-node.yml`](../.github/workflows/sonar-node.yml)) defaults `sonar_runner` to `["self-hosted", "Linux", "X64", "sonarqube-runner"]` with `concurrency` grouping and a `30` minute job timeout.
+
+### C. 4-Runner Linux Capacity & Fleet Label Parity (Dec 16, 2026)
+- **All 4 Linux org runners must carry the shared Android/Linux labels (`sonarqube-runner` and `althea-ci`):**
+  - `althea-org-runner-1`, `althea-org-runner-2`, `althea-org-runner-3`, and `althea-org-runner-4` must all be `online` and carry `self-hosted`, `Linux`, `X64`, `althea-ci`, `althea-quality`, and `sonarqube-runner`.
+- **Never target a label held by only a subset of runners:**
+  - Any `runs-on` label used by Android/Linux workflows must match **all 4** Linux org runners. On Dec 16, 2026, `althea-org-runner-3` and `althea-org-runner-4` lacked `sonarqube-runner`, restricting Android CI capacity to 2 runners instead of 4.
+- **Fleet audit capacity check:**
+  - Every fleet audit must verify both runner health (`status=online`) and label parity across all 4 Linux org runners (`sonarqube-runner` + `althea-ci`) so CI capacity never silently drops below 4 runners.
