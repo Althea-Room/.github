@@ -16,8 +16,8 @@ permissions:
 
 jobs:
   secrets:
-    name: Secret scan — gitleaks
-    if: github.actor != 'dependabot[bot]'
+    name: Secret scan â€” gitleaks
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: 10
     steps:
