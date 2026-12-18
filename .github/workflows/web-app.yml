@@ -23,6 +23,9 @@ on:
         description: true when package.json uses @althea-room packages from GitHub Packages
         type: boolean
         default: false
+    secrets:
+      SONAR_TOKEN:
+        required: false
 
 permissions: {}
 
