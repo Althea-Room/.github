@@ -94,10 +94,11 @@ jobs:
         if: inputs.publish && github.event_name == 'workflow_dispatch'
         env:
           SA_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          TRACK: ${{ inputs.track }}
         run: |
           set -euo pipefail
           [ -n "$SA_JSON" ] || { echo "::error::GOOGLE_PLAY_SERVICE_ACCOUNT_JSON missing"; exit 1; }
-          echo "Expo Android publish gate armed for track ${{ inputs.track }}."
+          echo "Expo Android publish gate armed for track $TRACK."
 
   ios:
     name: Expo iOS Release

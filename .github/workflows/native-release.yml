@@ -208,7 +208,8 @@ jobs:
         if: inputs.publish && github.event_name == 'workflow_dispatch'
         env:
           ASC_JSON: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          PKG: ${{ inputs.package_name }}
         run: |
           set -euo pipefail
           [ -n "$ASC_JSON" ] || { echo "::error::APP_STORE_CONNECT_API_KEY missing"; exit 1; }
-          echo "TestFlight publish gate armed for ${{ inputs.package_name }}."
+          echo "TestFlight publish gate armed for $PKG."
