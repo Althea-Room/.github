@@ -60,7 +60,7 @@ jobs:
           EXTRA: ${{ inputs.extra_tasks }}
         run: |
           read -r -a extra_arr <<< "${EXTRA:-}"
-          ./gradlew --no-daemon ":$M:testDebugUnitTest" ":$M:lintDebug" ":$M:assembleDebug" "${extra_arr[@]}"
+          ./gradlew --no-daemon -Dandroid.lint.parallel=false ":$M:testDebugUnitTest" ":$M:lintDebug" ":$M:assembleDebug" "${extra_arr[@]}"
 
       - name: SonarQube
         if: github.actor != 'dependabot[bot]'
