@@ -123,7 +123,7 @@ jobs:
         if: inputs.needs_redis
         run: |
           docker run -d --name ci-redis -p 127.0.0.1::6379 --health-cmd "redis-cli ping" --health-interval 2s redis:7-alpine
-          for i in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' ci-redis)" = healthy ] && break; sleep 1; done
+          for _ in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' ci-redis)" = healthy ] && break; sleep 1; done
           echo "REDIS_URL=redis://127.0.0.1:$(docker port ci-redis 6379/tcp | head -1 | cut -d: -f2)" >> "$GITHUB_ENV"
 
       - run: npm ci --prefer-offline --no-audit --no-fund
