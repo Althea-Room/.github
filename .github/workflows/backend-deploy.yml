@@ -219,7 +219,9 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$d/key"; chmod 600 "$d/key"
           printf '%s\n' "$VPS_HOST_KEY" > "$d/known_hosts"
           ssh_opts=(-i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=15)
+          # shellcheck disable=SC2029
           printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_opts[@]}" "${OPS_USER}@${VPS_HOST}" "sudo /usr/local/sbin/althea-svc-ops $SERVICE deploy-stdin $GITHUB_SHA $IMAGE_REF"
+          # shellcheck disable=SC2029
           ssh "${ssh_opts[@]}" "${OPS_USER}@${VPS_HOST}" "sudo /usr/local/sbin/althea-svc-ops $SERVICE health"
 
       - name: Remove deployment credentials

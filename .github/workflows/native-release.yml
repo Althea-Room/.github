@@ -117,9 +117,11 @@ jobs:
           [ -n "$aab" ] && [ -s "$aab" ] || { echo "::error::Release AAB not found or empty"; exit 1; }
           size=$(stat -c%s "$aab")
           echo "Verified AAB: $aab (${size} bytes)"
-          echo "### Android Release AAB (\`${GITHUB_SHA:0:12}\`)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- File: \`$aab\` (${size} bytes)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Publish: \`${{ inputs.publish }}\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Android Release AAB (\`${GITHUB_SHA:0:12}\`)"
+            echo "- File: \`$aab\` (${size} bytes)"
+            echo "- Publish: \`${{ inputs.publish }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -190,9 +192,11 @@ jobs:
           xcrun lipo "${app_path}/${APP_NAME}" -verify_arch arm64
           plutil -lint "${app_path}/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "${app_path}/Info.plist")" = "iPhoneOS"
-          echo "### iOS Release Archive (\`${GITHUB_SHA:0:12}\`)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Archive: \`$archive\` (arm64 iPhoneOS verified)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Publish: \`${{ inputs.publish }}\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### iOS Release Archive (\`${GITHUB_SHA:0:12}\`)"
+            echo "- Archive: \`$archive\` (arm64 iPhoneOS verified)"
+            echo "- Publish: \`${{ inputs.publish }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

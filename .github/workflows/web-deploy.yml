@@ -64,9 +64,11 @@ jobs:
 
       - name: Record dry-run summary
         run: |
-          echo "### Web deploy build verified (\`${GITHUB_SHA:0:12}\`)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- deploy_beta: \`${{ inputs.deploy_beta }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- promote: \`${{ inputs.promote }}\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Web deploy build verified (\`${GITHUB_SHA:0:12}\`)"
+            echo "- deploy_beta: \`${{ inputs.deploy_beta }}\`"
+            echo "- promote: \`${{ inputs.promote }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   deploy-beta:
     name: Deploy to Cloudflare beta
