@@ -77,7 +77,7 @@ jobs:
           dd="$HOME/Library/Caches/althea-dd/${GITHUB_REPOSITORY#*/}"
           xcodebuild "$ACTION" -project "$PROJECT" "${sel[@]}" -destination "$dest" \
             -derivedDataPath "$dd" -onlyUsePackageVersionsFromResolvedFile \
-            CODE_SIGNING_ALLOWED=NO -quiet
+            ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=NO -quiet
 
       - name: SonarQube
         if: inputs.sonar && github.actor != 'dependabot[bot]'
