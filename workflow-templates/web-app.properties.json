@@ -1,0 +1,6 @@
+{
+  "name": "Althea Web App CI",
+  "description": "Shared Althea CI for Vite / Next.js web applications",
+  "iconName": "octicon checklist",
+  "categories": ["TypeScript"]
+}

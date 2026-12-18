@@ -70,6 +70,7 @@ jobs:
           ref="ghcr.io/althea-room/${SVC}@${DIGEST}"
           echo "image_ref=${ref}" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$ref" > image-ref.txt
+          # shellcheck disable=SC2016
           printf 'Image: `%s`\n' "$ref" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

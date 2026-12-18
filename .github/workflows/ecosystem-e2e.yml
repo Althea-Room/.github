@@ -5,14 +5,15 @@ on:
     - cron: '0 8 * * *' # Daily 08:00 UTC
   workflow_dispatch: {}
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   ecosystem-e2e:
     name: Ecosystem Staging E2E
-    runs-on: [self-hosted, Linux, X64, althea-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,6 +34,7 @@ jobs:
           for url in "$CORE_STAGING_URL" "${FOCUS_STAGING_URL:-}" "${LIFE_STAGING_URL:-}" "${MIND_STAGING_URL:-}"; do
             [ -z "$url" ] && continue
             echo "Checking $url/health/ready..."
-            curl -fsSL "${url%/}/health/ready" >/dev/null || curl -fsSL "${url%/}/health" >/dev/null
+            curl -fsSL --connect-timeout 5 --max-time 15 "${url%/}/health/ready" >/dev/null \
+              || curl -fsSL --connect-timeout 5 --max-time 15 "${url%/}/health" >/dev/null
           done
           echo "All configured staging endpoints are healthy."

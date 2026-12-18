@@ -1,0 +1,6 @@
+{
+  "name": "Althea Expo App CI",
+  "description": "Shared Althea CI for Expo / React Native apps",
+  "iconName": "octicon checklist",
+  "categories": ["TypeScript"]
+}

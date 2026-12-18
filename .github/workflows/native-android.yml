@@ -1,0 +1,98 @@
+﻿name: native-android
+
+on:
+  workflow_call:
+    inputs:
+      module:
+        type: string
+        default: app
+      extra_tasks:
+        description: Extra Gradle tasks, for example ":app:detekt"
+        type: string
+        default: ''
+      website_dir:
+        description: Folder holding a web app inside this repo; empty means none
+        type: string
+        default: ''
+    secrets:
+      SONAR_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  guard:
+    permissions:
+      contents: read
+    uses: Althea-Room/.github/.github/workflows/guard.yml@v1
+
+  build:
+    name: build
+    runs-on: [self-hosted, althea-heavy]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: android-${{ github.repository }}-${{ github.head_ref || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Wrapper is executable and uses LF
+        run: |
+          chmod +x gradlew
+          if grep -q $'\r' gradlew; then echo "::error::gradlew has CRLF line endings"; exit 1; fi
+
+      # One Gradle run: Kotlin compiles once for tests, lint and the APK.
+      # gradle/verification-metadata.xml, when present, makes dependency verification strict by default.
+      - name: Test, lint, build
+        env:
+          M: ${{ inputs.module }}
+          EXTRA: ${{ inputs.extra_tasks }}
+        run: |
+          read -r -a extra_arr <<< "${EXTRA:-}"
+          ./gradlew --no-daemon -Dandroid.lint.parallel=false ":$M:testDebugUnitTest" ":$M:lintDebug" ":$M:assembleDebug" "${extra_arr[@]}"
+
+      - name: SonarQube
+        if: github.actor != 'dependabot[bot]'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonar.althearoom.com' }}
+
+  website:
+    if: inputs.website_dir != ''
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: Althea-Room/.github/.github/workflows/web-app.yml@v1
+    with:
+      dir: ${{ inputs.website_dir }}
+      nested: true
+      sonar: false
+    secrets: inherit
+
+  gate:
+    name: gate
+    if: always()
+    needs: [guard, build, website]
+    runs-on: [self-hosted, althea-light]
+    timeout-minutes: 2
+    steps:
+      - name: Every job passed or was skipped on purpose
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done

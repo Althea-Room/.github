@@ -1,0 +1,106 @@
+﻿name: expo-app
+
+on:
+  workflow_call:
+    inputs:
+      node_version:
+        type: string
+        default: '24'
+      runs_on:
+        type: string
+        default: '["self-hosted","althea-heavy"]'
+      github_packages:
+        description: true when package.json uses @althea-room packages from GitHub Packages
+        type: boolean
+        default: false
+    secrets:
+      SONAR_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  guard:
+    permissions:
+      contents: read
+    uses: Althea-Room/.github/.github/workflows/guard.yml@v1
+
+  check:
+    name: check
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: expo-${{ github.repository }}-${{ github.head_ref || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      NODE_OPTIONS: --max-old-space-size=3072
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          cache-dependency-path: package-lock.json
+          registry-url: ${{ inputs.github_packages && 'https://npm.pkg.github.com' || '' }}
+          scope: ${{ inputs.github_packages && '@althea-room' || '' }}
+
+      - run: npm ci --prefer-offline --no-audit --no-fund
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Repo checks
+        run: npm run ci
+
+      - name: Native config still prebuilds
+        run: |
+          zero=0000000000000000000000000000000000000000
+          if [ -z "$BASE" ] || [ "$BASE" = "$zero" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            changed=all
+          else
+            changed=$(git diff --name-only "$BASE" HEAD \
+              | grep -E '^(app\.json|app\.config\.(js|ts)|eas\.json|plugins/|package(-lock)?\.json)' || true)
+          fi
+          if [ -n "$changed" ]; then
+            npx expo prebuild --platform android --no-install
+          else
+            echo "No native config change; prebuild skipped."
+          fi
+
+      - name: Fallow (new issues only)
+        if: github.event_name == 'pull_request'
+        run: |
+          npx --yes fallow audit --base "$BASE" --gate new-only
+          npx --yes fallow security --changed-since "$BASE" --gate new --fail-on-issues
+
+      - name: SonarQube
+        if: github.actor != 'dependabot[bot]'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        with:
+          args: -Dsonar.javascript.node.maxspace=3072
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonar.althearoom.com' }}
+
+  gate:
+    name: gate
+    if: always()
+    needs: [guard, check]
+    runs-on: [self-hosted, althea-light]
+    timeout-minutes: 2
+    steps:
+      - name: Every job passed or was skipped on purpose
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done

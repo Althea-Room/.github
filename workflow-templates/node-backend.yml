@@ -1,0 +1,16 @@
+name: ci
+on:
+  pull_request:
+    paths-ignore: ['**/*.md', 'docs/**']
+  push:
+    branches: [$default-branch]
+    paths-ignore: ['**/*.md', 'docs/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+  packages: write
+jobs:
+  ci:
+    uses: Althea-Room/.github/.github/workflows/node-backend.yml@v1
+    secrets: inherit

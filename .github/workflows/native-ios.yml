@@ -1,0 +1,103 @@
+﻿name: native-ios
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: e.g. AltheaMind.xcodeproj
+        type: string
+        required: true
+      scheme:
+        description: Scheme name. Leave empty to build by target instead.
+        type: string
+        default: ''
+      target:
+        description: Target name, used only when scheme is empty
+        type: string
+        default: ''
+      action:
+        description: test (scheme has a test target) or build
+        type: string
+        default: test
+      sonar:
+        description: true only when the SonarQube server lists the swift language
+        type: boolean
+        default: false
+    secrets:
+      SONAR_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  guard:
+    permissions:
+      contents: read
+    uses: Althea-Room/.github/.github/workflows/guard.yml@v1
+
+  build:
+    name: build
+    runs-on: [self-hosted, althea-ios]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: ios-${{ github.repository }}-${{ github.head_ref || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Xcode ${{ inputs.action }}
+        env:
+          PROJECT: ${{ inputs.project }}
+          SCHEME: ${{ inputs.scheme }}
+          TARGET: ${{ inputs.target }}
+          ACTION: ${{ inputs.action }}
+        run: |
+          set -euo pipefail
+          case "$ACTION" in test|build) ;; *) echo "::error::action must be test or build"; exit 1 ;; esac
+          if [ -n "$SCHEME" ]; then sel=(-scheme "$SCHEME"); else sel=(-target "$TARGET"); fi
+          if [ "$ACTION" = test ]; then
+            [ -n "$SCHEME" ] || { echo "::error::test needs a scheme"; exit 1; }
+            sim=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          ids = [x["udid"] for k in sorted(d) if ".iOS-" in k for x in d[k] if x["name"].startswith("iPhone")]
+          print(ids[-1] if ids else "")')
+            [ -n "$sim" ] || { echo "::error::no iPhone simulator installed"; exit 1; }
+            dest="platform=iOS Simulator,id=$sim"
+          else
+            dest="generic/platform=iOS Simulator"
+          fi
+          # Persistent per-repo DerivedData keeps incremental builds fast; pruned weekly on the host.
+          dd="$HOME/Library/Caches/althea-dd/${GITHUB_REPOSITORY#*/}"
+          xcodebuild "$ACTION" -project "$PROJECT" "${sel[@]}" -destination "$dest" \
+            -derivedDataPath "$dd" -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: SonarQube
+        if: inputs.sonar && github.actor != 'dependabot[bot]'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonar.althearoom.com' }}
+
+  gate:
+    name: gate
+    if: always()
+    needs: [guard, build]
+    runs-on: [self-hosted, althea-light]
+    timeout-minutes: 2
+    steps:
+      - name: Every job passed or was skipped on purpose
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done
