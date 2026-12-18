@@ -1,0 +1,132 @@
+name: web-deploy
+
+on:
+  workflow_call:
+    inputs:
+      node_version:
+        type: string
+        default: '22'
+      build_command:
+        description: Build command for dry-run / beta artifact verification
+        type: string
+        default: npm run build:vinext
+      deploy_beta:
+        description: Deploy to Cloudflare beta on dev-beta push when BETA_DEPLOYMENT_ENABLED=true
+        type: boolean
+        default: false
+      promote:
+        description: Deploy to production (workflow_dispatch only; defaults to false)
+        type: boolean
+        default: false
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      COOLIFY_DEPLOY_TOKEN:
+        required: false
+      COOLIFY_READ_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  verify-build:
+    name: Build verification (dry-run)
+    runs-on: [self-hosted, althea-heavy]
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    concurrency:
+      group: web-deploy-build-${{ github.repository }}-${{ github.head_ref || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      NODE_OPTIONS: --max-old-space-size=3072
+      SOURCE_COMMIT: ${{ github.sha }}
+      NEXT_PUBLIC_API_ORIGIN: ${{ vars.BETA_API_ORIGIN || 'https://api-dev.althearoom.com' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Install dependencies
+        timeout-minutes: 8
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Build bundle
+        timeout-minutes: 15
+        env:
+          BUILD_CMD: ${{ inputs.build_command }}
+        run: bash -c "$BUILD_CMD"
+
+      - name: Record dry-run summary
+        run: |
+          echo "### Web deploy build verified (\`${GITHUB_SHA:0:12}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- deploy_beta: \`${{ inputs.deploy_beta }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- promote: \`${{ inputs.promote }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-beta:
+    name: Deploy to Cloudflare beta
+    needs: [verify-build]
+    if: inputs.deploy_beta && github.event_name == 'push' && github.ref == 'refs/heads/dev-beta' && vars.BETA_DEPLOYMENT_ENABLED == 'true'
+    runs-on: [self-hosted, althea-heavy]
+    environment: beta
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Install dependencies
+        timeout-minutes: 8
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Deploy beta Worker
+        timeout-minutes: 15
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          NEXT_PUBLIC_API_ORIGIN: ${{ vars.BETA_API_ORIGIN }}
+        run: |
+          set -euo pipefail
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::CLOUDFLARE_API_TOKEN missing"; exit 1; }
+          npm run deploy:vinext
+
+  deploy-production:
+    name: Deploy exact SHA to production
+    needs: [verify-build]
+    if: inputs.promote && github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, althea-light]
+    environment: production
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Deploy to Coolify and verify live marker
+        timeout-minutes: 15
+        env:
+          COOLIFY_API_BASE_URL: ${{ vars.COOLIFY_API_BASE_URL }}
+          COOLIFY_APPLICATION_UUID: ${{ vars.COOLIFY_APPLICATION_UUID }}
+          COOLIFY_DEPLOY_TOKEN: ${{ secrets.COOLIFY_DEPLOY_TOKEN }}
+          COOLIFY_READ_TOKEN: ${{ secrets.COOLIFY_READ_TOKEN }}
+          COOLIFY_DEPLOYMENT_TRIGGER_MODE: api
+        run: node .github/scripts/coolify-deploy.mjs

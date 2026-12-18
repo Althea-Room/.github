@@ -1,0 +1,227 @@
+name: backend-deploy
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Service name on staging/production (e.g. care, mind, website)
+        type: string
+        required: true
+      image_name:
+        description: GHCR repository name under ghcr.io/althea-room/ (e.g. althea-care-backend)
+        type: string
+        required: true
+      dockerfile:
+        type: string
+        default: Dockerfile
+      docker_target:
+        type: string
+        default: ''
+      stage_enabled:
+        description: Deploy to staging and run k6 smoke when vars.STAGING_ENABLED == 'true'
+        type: boolean
+        default: false
+      k6_script:
+        type: string
+        default: k6/staging-gate.js
+      ops_user:
+        description: Production SSH ops user (only used when promote=true)
+        type: string
+        default: ''
+      vps_host:
+        description: Production VPS host (only used when promote=true)
+        type: string
+        default: ''
+      vps_host_key:
+        description: Production VPS SSH host key (only used when promote=true)
+        type: string
+        default: ''
+      promote:
+        description: Promote verified digest to production (workflow_dispatch only; defaults to false)
+        type: boolean
+        default: false
+    secrets:
+      STAGING_SSH_KEY:
+        required: false
+      STAGING_SSH_KNOWN_HOSTS:
+        required: false
+      STAGING_ACCESS_KEY:
+        required: false
+      DEPLOY_SSH_KEY:
+        required: false
+    outputs:
+      image_ref:
+        description: Immutable GHCR image@sha256:...
+        value: ${{ jobs.build-image.outputs.image_ref }}
+
+permissions: {}
+
+jobs:
+  build-image:
+    name: Build image (GHCR)
+    runs-on: [self-hosted, althea-light]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_ref: ${{ steps.ref.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push immutable SHA image
+        id: build
+        timeout-minutes: 15
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.dockerfile }}
+          target: ${{ inputs.docker_target }}
+          push: ${{ github.event_name != 'pull_request' }}
+          provenance: false
+          tags: ghcr.io/althea-room/${{ inputs.image_name }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Pin by digest
+        id: ref
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            echo "image=dry-run:${IMAGE_NAME}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "Dry-run image build succeeded (not pushed on PR)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no image digest"; exit 1; }
+          ref="ghcr.io/althea-room/${IMAGE_NAME}@${DIGEST}"
+          echo "image=${ref}" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$ref" > image-ref.txt
+          echo "Image: \`${ref}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: image-ref-${{ inputs.service }}
+          path: image-ref.txt
+          retention-days: 3
+
+  stage-and-smoke:
+    name: Stage and k6 smoke
+    needs: [build-image]
+    if: inputs.stage_enabled && github.event_name != 'pull_request' && vars.STAGING_ENABLED == 'true'
+    runs-on: [self-hosted, althea-deploy]
+    environment: staging
+    timeout-minutes: 15
+    concurrency:
+      group: althea-staging-host
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: k6
+
+      - name: Deploy to staging host (serialized via althea-staging-host concurrency)
+        timeout-minutes: 6
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
+          HOST: ${{ vars.STAGING_SSH_HOST }}
+          USER_NAME: ${{ vars.STAGING_SSH_USER || 'althea-staging-deploy' }}
+          SERVICE: ${{ inputs.service }}
+          IMAGE: ${{ needs.build-image.outputs.image_ref }}
+          PULL_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ -n "$SSH_KEY" ] && [ -n "$KNOWN_HOSTS" ] || { echo "::error::STAGING_SSH_KEY / STAGING_SSH_KNOWN_HOSTS missing"; exit 1; }
+          d="$RUNNER_TEMP/staging-ssh"; mkdir -p "$d"; chmod 700 "$d"
+          printf '%s\n' "$SSH_KEY" > "$d/key"; chmod 600 "$d/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$d/known_hosts"
+          printf '%s\n' "$PULL_TOKEN" | ssh -i "$d/key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+            "$USER_NAME@$HOST" "$SERVICE up $IMAGE $GITHUB_SHA"
+
+      - name: Run k6 smoke gate
+        timeout-minutes: 5
+        env:
+          K6_SCRIPT: ${{ inputs.k6_script }}
+          STAGING_BASE_URL: https://api-staging.althearoom.com
+          STAGING_ACCESS_KEY: ${{ secrets.STAGING_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          [ -f "$K6_SCRIPT" ] || { echo "No $K6_SCRIPT found; skipping k6."; exit 0; }
+          docker run --rm -v "$PWD:/work:ro" -w /work \
+            -e STAGING_BASE_URL -e STAGING_ACCESS_KEY \
+            -e LOAD_TEST_ENV=staging -e LOAD_TEST_CONFIRM=staging \
+            -e EXPECTED_SHA="$GITHUB_SHA" \
+            grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e \
+            run --quiet "$K6_SCRIPT"
+
+      - name: Teardown staging container and remove SSH key
+        if: always()
+        timeout-minutes: 3
+        env:
+          HOST: ${{ vars.STAGING_SSH_HOST }}
+          USER_NAME: ${{ vars.STAGING_SSH_USER || 'althea-staging-deploy' }}
+          SERVICE: ${{ inputs.service }}
+        run: |
+          d="$RUNNER_TEMP/staging-ssh"
+          if [ -f "$d/key" ] && [ -n "$HOST" ]; then
+            ssh -i "$d/key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=15 \
+              "$USER_NAME@$HOST" "$SERVICE down" || true
+          fi
+          rm -rf "$d"
+
+  promote:
+    name: Promote verified digest to production
+    needs: [build-image]
+    if: inputs.promote && github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, althea-deploy]
+    environment: production
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Deploy image digest via althea-svc-ops
+        timeout-minutes: 12
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          VPS_HOST: ${{ inputs.vps_host }}
+          VPS_HOST_KEY: ${{ inputs.vps_host_key }}
+          OPS_USER: ${{ inputs.ops_user }}
+          SERVICE: ${{ inputs.service }}
+          IMAGE_REF: ${{ needs.build-image.outputs.image_ref }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_REF" =~ ^ghcr\.io/althea-room/[a-z0-9-]+@sha256:[0-9a-f]{64}$ ]]
+          [ -n "$SSH_KEY" ] && [ -n "$VPS_HOST_KEY" ] && [ -n "$VPS_HOST" ] && [ -n "$OPS_USER" ]
+          d="$RUNNER_TEMP/prod-ssh"; mkdir -p "$d"; chmod 700 "$d"
+          printf '%s\n' "$SSH_KEY" > "$d/key"; chmod 600 "$d/key"
+          printf '%s\n' "$VPS_HOST_KEY" > "$d/known_hosts"
+          ssh_opts=(-i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=15)
+          printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_opts[@]}" "${OPS_USER}@${VPS_HOST}" "sudo /usr/local/sbin/althea-svc-ops $SERVICE deploy-stdin $GITHUB_SHA $IMAGE_REF"
+          ssh "${ssh_opts[@]}" "${OPS_USER}@${VPS_HOST}" "sudo /usr/local/sbin/althea-svc-ops $SERVICE health"
+
+      - name: Remove deployment credentials
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/prod-ssh"

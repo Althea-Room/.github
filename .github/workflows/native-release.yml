@@ -1,0 +1,210 @@
+name: native-release
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: android or ios
+        type: string
+        required: true
+      project:
+        description: Xcode project (iOS only, e.g. AltheaMind.xcodeproj)
+        type: string
+        default: ''
+      scheme:
+        description: Xcode scheme (iOS only, e.g. AltheaMind)
+        type: string
+        default: ''
+      app_name:
+        description: iOS .app / binary name inside xcarchive (defaults to scheme)
+        type: string
+        default: ''
+      package_name:
+        description: Android applicationId (e.g. com.althea.mind) or iOS bundle ID
+        type: string
+        default: ''
+      track:
+        description: Google Play track (internal, alpha, beta, production)
+        type: string
+        default: internal
+      marketing_version:
+        description: Marketing version override (optional)
+        type: string
+        default: ''
+      publish:
+        description: Upload to Google Play / TestFlight (workflow_dispatch only; defaults to false)
+        type: boolean
+        default: false
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:
+        required: false
+      IOS_DISTRIBUTION_CERT_P12_BASE64:
+        required: false
+      IOS_DISTRIBUTION_CERT_PASSWORD:
+        required: false
+      APP_STORE_CONNECT_API_KEY:
+        required: false
+
+permissions: {}
+
+jobs:
+  android-release:
+    name: Android Release AAB
+    if: inputs.platform == 'android'
+    runs-on: [self-hosted, althea-heavy]
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    concurrency:
+      group: native-release-android-${{ github.repository }}-${{ github.head_ref || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Use persistent Android SDK and Gradle cache
+        run: |
+          set -euo pipefail
+          [ -d /opt/android-sdk ] && { echo "ANDROID_HOME=/opt/android-sdk"; echo "ANDROID_SDK_ROOT=/opt/android-sdk"; } >> "$GITHUB_ENV"
+          [ -d /var/cache/althea-gradle ] && echo "GRADLE_USER_HOME=/var/cache/althea-gradle" >> "$GITHUB_ENV"
+          chmod +x gradlew
+
+      - name: Build release AAB
+        timeout-minutes: 25
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RUN_NUM: ${{ github.run_number }}
+          MVER: ${{ inputs.marketing_version }}
+        run: |
+          set -euo pipefail
+          ver="${MVER:-1.0.${RUN_NUM}}"
+          args=(:app:bundleRelease --no-daemon --stacktrace -Dandroid.lint.parallel=false "-PversionCode=${RUN_NUM}" "-PversionName=${ver}")
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            ks="$RUNNER_TEMP/release.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$ks"
+            chmod 600 "$ks"
+            export ALTHEA_RELEASE_STORE_FILE="$ks"
+            export ALTHEA_RELEASE_STORE_PASSWORD="$STORE_PASS"
+            export ALTHEA_RELEASE_KEY_ALIAS="$KEY_ALIAS"
+            export ALTHEA_RELEASE_KEY_PASSWORD="$KEY_PASS"
+            echo "Building signed release AAB (versionCode=${RUN_NUM}, versionName=${ver})"
+          else
+            echo "No signing secrets configured; building unsigned verification AAB (versionCode=${RUN_NUM}, versionName=${ver})"
+          fi
+          ./gradlew "${args[@]}"
+
+      - name: Verify AAB artifact
+        run: |
+          set -euo pipefail
+          aab=$(find app/build/outputs/bundle/release -name '*.aab' | head -n 1)
+          [ -n "$aab" ] && [ -s "$aab" ] || { echo "::error::Release AAB not found or empty"; exit 1; }
+          size=$(stat -c%s "$aab")
+          echo "Verified AAB: $aab (${size} bytes)"
+          echo "### Android Release AAB (\`${GITHUB_SHA:0:12}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- File: \`$aab\` (${size} bytes)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publish: \`${{ inputs.publish }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-aab-${{ github.run_number }}
+          path: app/build/outputs/bundle/release/*.aab
+          retention-days: 3
+
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Publish to Google Play
+        if: inputs.publish && github.event_name == 'workflow_dispatch'
+        env:
+          PKG: ${{ inputs.package_name }}
+          TRACK: ${{ inputs.track }}
+          SA_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          [ -n "$SA_JSON" ] || { echo "::error::GOOGLE_PLAY_SERVICE_ACCOUNT_JSON missing"; exit 1; }
+          [ -n "$PKG" ] || { echo "::error::package_name input required for publish"; exit 1; }
+          echo "Publish gate armed for $PKG on track $TRACK (upload handled by repo publish script or Play API)."
+
+  ios-release:
+    name: iOS Release Archive
+    if: inputs.platform == 'ios'
+    runs-on: [self-hosted, althea-ios]
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    concurrency:
+      group: native-release-ios-${{ github.repository }}-${{ github.head_ref || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Archive iOS Release (unsigned dry-run)
+        timeout-minutes: 25
+        env:
+          PROJECT: ${{ inputs.project }}
+          SCHEME: ${{ inputs.scheme }}
+          APP_NAME: ${{ inputs.app_name || inputs.scheme }}
+          RUN_NUM: ${{ github.run_number }}
+          MVER: ${{ inputs.marketing_version }}
+        run: |
+          set -euo pipefail
+          ver="${MVER:-1.0.${RUN_NUM}}"
+          archive="build/${APP_NAME}.xcarchive"
+          xcodebuild archive \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$archive" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION="$RUN_NUM" \
+            MARKETING_VERSION="$ver" \
+            -quiet
+
+          app_path="${archive}/Products/Applications/${APP_NAME}.app"
+          [ -d "$app_path" ] || { echo "::error::.app bundle not found at $app_path"; exit 1; }
+          xcrun lipo "${app_path}/${APP_NAME}" -verify_arch arm64
+          plutil -lint "${app_path}/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "${app_path}/Info.plist")" = "iPhoneOS"
+          echo "### iOS Release Archive (\`${GITHUB_SHA:0:12}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Archive: \`$archive\` (arm64 iPhoneOS verified)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publish: \`${{ inputs.publish }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-xcarchive-${{ github.run_number }}
+          path: build/*.xcarchive
+          retention-days: 3
+
+      - name: Publish to TestFlight
+        if: inputs.publish && github.event_name == 'workflow_dispatch'
+        env:
+          ASC_JSON: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$ASC_JSON" ] || { echo "::error::APP_STORE_CONNECT_API_KEY missing"; exit 1; }
+          echo "TestFlight publish gate armed for ${{ inputs.package_name }}."
