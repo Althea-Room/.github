@@ -1,4 +1,4 @@
-name: web-app
+﻿name: web-app
 
 on:
   workflow_call:
@@ -34,7 +34,7 @@ jobs:
     if: ${{ !inputs.nested }}
     permissions:
       contents: read
-    uses: Althea-Room/.github/.github/workflows/guard.yml@ci/unified-v1
+    uses: Althea-Room/.github/.github/workflows/guard.yml@v1
 
   check:
     name: check

@@ -1,4 +1,4 @@
-name: expo-app
+﻿name: expo-app
 
 on:
   workflow_call:
@@ -23,7 +23,7 @@ jobs:
   guard:
     permissions:
       contents: read
-    uses: Althea-Room/.github/.github/workflows/guard.yml@ci/unified-v1
+    uses: Althea-Room/.github/.github/workflows/guard.yml@v1
 
   check:
     name: check

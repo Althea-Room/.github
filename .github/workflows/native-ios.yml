@@ -1,4 +1,4 @@
-name: native-ios
+﻿name: native-ios
 
 on:
   workflow_call:
@@ -33,7 +33,7 @@ jobs:
   guard:
     permissions:
       contents: read
-    uses: Althea-Room/.github/.github/workflows/guard.yml@ci/unified-v1
+    uses: Althea-Room/.github/.github/workflows/guard.yml@v1
 
   build:
     name: build

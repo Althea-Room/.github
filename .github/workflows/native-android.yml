@@ -1,4 +1,4 @@
-name: native-android
+﻿name: native-android
 
 on:
   workflow_call:
@@ -24,7 +24,7 @@ jobs:
   guard:
     permissions:
       contents: read
-    uses: Althea-Room/.github/.github/workflows/guard.yml@ci/unified-v1
+    uses: Althea-Room/.github/.github/workflows/guard.yml@v1
 
   build:
     name: build
@@ -74,7 +74,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: Althea-Room/.github/.github/workflows/web-app.yml@ci/unified-v1
+    uses: Althea-Room/.github/.github/workflows/web-app.yml@v1
     with:
       dir: ${{ inputs.website_dir }}
       nested: true
