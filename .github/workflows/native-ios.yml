@@ -75,9 +75,16 @@ jobs:
           fi
           # Persistent per-repo DerivedData keeps incremental builds fast; pruned weekly on the host.
           dd="$HOME/Library/Caches/althea-dd/${GITHUB_REPOSITORY#*/}"
-          xcodebuild "$ACTION" -project "$PROJECT" "${sel[@]}" -destination "$dest" \
-            -derivedDataPath "$dd" -onlyUsePackageVersionsFromResolvedFile \
-            ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=NO -quiet
+          if [ -n "$SCHEME" ]; then
+            xcodebuild "$ACTION" -project "$PROJECT" "${sel[@]}" -destination "$dest" \
+              -derivedDataPath "$dd" -onlyUsePackageVersionsFromResolvedFile \
+              ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=NO -quiet
+          else
+            xcodebuild "$ACTION" -project "$PROJECT" "${sel[@]}" -destination "$dest" \
+              SYMROOT="$dd/Build/Products" OBJROOT="$dd/Build/Intermediates.noindex" \
+              -onlyUsePackageVersionsFromResolvedFile \
+              ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=NO -quiet
+          fi
 
       - name: SonarQube
         if: inputs.sonar && github.actor != 'dependabot[bot]'
