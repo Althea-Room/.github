@@ -1,0 +1,11 @@
+self-hosted-runner:
+  labels:
+    - althea-heavy
+    - althea-light
+    - althea-ios
+    - althea-deploy
+    - althea-ci
+    - althea-quality
+    - sonarqube-runner
+    - ovh-sonar-runner
+    - mac

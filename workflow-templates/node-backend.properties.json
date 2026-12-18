@@ -1,0 +1,6 @@
+{
+  "name": "Althea Node Backend CI",
+  "description": "Shared Althea CI for Fastify / PostgreSQL Node backends",
+  "iconName": "octicon checklist",
+  "categories": ["TypeScript"]
+}

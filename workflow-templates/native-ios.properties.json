@@ -1,0 +1,6 @@
+{
+  "name": "Althea native iOS CI",
+  "description": "Shared Althea CI for Swift iOS apps",
+  "iconName": "octicon checklist",
+  "categories": ["Swift"]
+}

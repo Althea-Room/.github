@@ -1,0 +1,6 @@
+{
+  "name": "Althea native Android CI",
+  "description": "Shared Althea CI for Kotlin Android apps",
+  "iconName": "octicon checklist",
+  "categories": ["Kotlin"]
+}

@@ -1,54 +1,46 @@
-# Althea CI Runner & Queue Policy (Richard Rule)
+# Althea CI Runner & Workflow Standard (v1)
 
-> **Policy origin:** Richard directive following the **December 16, 2026** CI runner/queue incident — so that Android/Linux jobs never silently stall behind an offline or mismatched Mac runner again.
+## 1. Runner Routing by Resource Class
 
-## 1. Runner Routing Rules
+Workflows route strictly by resource class (`runs-on` names `self-hosted` plus **one** class label — never an OS, architecture, or host name). Public repositories must always use `ubuntu-latest`.
 
-| Workload | Required `runs-on` / Runner | Rule |
+| Label | Workload |
+| --- | --- |
+| `althea-heavy` | Gradle Android builds, Expo & web builds, large SonarQube JS/TS scans |
+| `althea-light` | `guard` (gitleaks + OSV), Node backends, quality gates, lightweight deploys |
+| `althea-ios` | `xcodebuild` (iOS build, test, and TestFlight archive) |
+| `althea-deploy` | SSH-only deploy steps for automation and monitoring services |
+| `ubuntu-latest` | Public repositories only (self-hosted runners never run public-repo code) |
+
+---
+
+## 2. Shared Workflow Families (`@v1`)
+
+Every repository calls a versioned shared workflow in `Althea-Room/.github/.github/workflows/` pinned to `@v1` and reports a single required status check: **`ci / gate`**.
+
+| Family | Shared Workflow | What It Runs |
 | --- | --- | --- |
-| **Android, Linux, Backend, SonarQube** | `["self-hosted", "Linux", "X64", "sonarqube-runner"]` | **Default** for all Android, Linux, Node/backend, and SonarQube jobs. **Never** use a Mac runner label for Android or Linux workflows. |
-| **iOS (Xcode / Apple builds)** | Mac self-hosted runner | **Mac is strictly for iOS only.** |
-
-### Why
-- On **Dec 16, 2026**, Android workflows configured with Mac runner labels queued indefinitely when the Mac runner was offline, even though the Linux `sonarqube-runner` VPS (`althea-ci-sonar` / `ovh-01593825`) was online and healthy.
-- Routing Android and Linux jobs to `["self-hosted", "Linux", "X64", "sonarqube-runner"]` keeps builds on the always-on Linux VPS fleet and reserves the Mac runner exclusively for iOS builds.
-
-### Fixed Reference Commits (Dec 16, 2026)
-- **Mind** (`Althea-Room/Althea-Mind-Android`): [`9102336`](https://github.com/Althea-Room/Althea-Mind-Android/commit/9102336) — `ci: route Android workflows to Linux sonarqube-runner`
-- **Vitality** (`Althea-Room/Althea-Vitality-Android`): [`009208e`](https://github.com/Althea-Room/Althea-Vitality-Android/commit/009208e) — `ci: route Android workflows to Linux sonarqube-runner`
-- **Lineage** (`Althea-Room/Althea-Lineage-Android`): [`2337525`](https://github.com/Althea-Room/Althea-Lineage-Android/commit/2337525) — `ci: route Android workflows to Linux sonarqube-runner`
+| `native-android` | `native-android.yml@v1` | `guard` + single Gradle run (`testDebugUnitTest`, `lintDebug`, `assembleDebug`, optional extra tasks) + SonarQube + optional nested `website/` check |
+| `native-ios` | `native-ios.yml@v1` | `guard` + single `xcodebuild` (`test` or `build`) with persistent host DerivedData |
+| `expo-app` | `expo-app.yml@v1` | `guard` + single `npm ci` + `npm run ci` + conditional `expo prebuild` + Fallow + SonarQube |
+| `node-backend` | `node-backend.yml@v1` | `guard` + Postgres/Redis service tests, migration Expand-Contract & idempotency checks, `npm audit`, SHA-pin check, Fallow, SonarQube, GHCR image on `main` |
+| `web-app` | `web-app.yml@v1` | `guard` + `npm ci` + repo checks (`ci` or `typecheck`/`lint`/`test`/`build`) + Fallow + SonarQube |
 
 ---
 
-## 2. Alerting & Queue SLA (No Silent Stalls)
+## 3. Built-in Workflow Rules
 
-1. **Mac offline + iOS queue must alert, never stay silent:**
-   - If the Mac runner is offline and any iOS workflow job is queued, monitoring must emit an active alert rather than letting jobs sit silently in `queued` state.
-2. **Queue age > 15 minutes must alert and be remediated:**
-   - Any GitHub Actions job remaining in `queued` status for **more than 15 minutes** triggers an alert and requires immediate investigation/fix (e.g., mismatched `runs-on` label, offline runner, or stuck gate/lock).
+- Job-level `concurrency` canceling superseded PR runs.
+- Explicit `timeout-minutes` on every job (gate 2m, guard 10m, light 20m, heavy 30m, release 60m).
+- Minimal `permissions: {}` at workflow top; each job requests only what it needs.
+- Third-party actions pinned by full 40-character commit SHA.
+- Caches live on self-hosted runner hosts (`/opt/android-sdk`, `/var/cache/althea-gradle`, `/var/cache/althea-npm`, `~/Library/Caches/althea-dd`), pruned weekly.
 
 ---
 
-## 3. Mandatory Pre-Merge & Incident Checks
+## 4. Adding a New Repository
 
-### A. Audit `runs-on` vs. Online Runners
-Before adding or modifying any workflow under `.github/workflows/`, verify that every `runs-on` label matches an **online** runner in `Althea-Room`:
-- Android / Linux / SonarQube jobs must use:
-  ```yaml
-  runs-on: [self-hosted, Linux, X64, sonarqube-runner]
-  ```
-- Only iOS jobs may target Mac labels.
-- Check org runner status and active/queued runs across `Althea-Room` before assuming CI is clear.
-
-### B. SonarQube Queue Check
-- Verify SonarQube Compute Engine (CE) queue and `sonarqube-runner` health when diagnosing slow or backed-up analysis jobs:
-  - Ensure `althea-sonar-ce-proxy.service` and `althea-vps2-ci-gate.service` on the SonarQube/CI VPS (`ovh-01593825` / `althea-ci-sonar`) are active and not holding stale/orphaned scanner processes or CI-gate waiters.
-  - Reusable Node SonarQube workflow ([`.github/workflows/sonar-node.yml`](../.github/workflows/sonar-node.yml)) defaults `sonar_runner` to `["self-hosted", "Linux", "X64", "sonarqube-runner"]` with `concurrency` grouping and a `30` minute job timeout.
-
-### C. 4-Runner Linux Capacity & Fleet Label Parity (Dec 16, 2026)
-- **All 4 Linux org runners must carry the shared Android/Linux labels (`sonarqube-runner` and `althea-ci`):**
-  - `althea-org-runner-1`, `althea-org-runner-2`, `althea-org-runner-3`, and `althea-org-runner-4` must all be `online` and carry `self-hosted`, `Linux`, `X64`, `althea-ci`, `althea-quality`, and `sonarqube-runner`.
-- **Never target a label held by only a subset of runners:**
-  - Any `runs-on` label used by Android/Linux workflows must match **all 4** Linux org runners. On Dec 16, 2026, `althea-org-runner-3` and `althea-org-runner-4` lacked `sonarqube-runner`, restricting Android CI capacity to 2 runners instead of 4.
-- **Fleet audit capacity check:**
-  - Every fleet audit must verify both runner health (`status=online`) and label parity across all 4 Linux org runners (`sonarqube-runner` + `althea-ci`) so CI capacity never silently drops below 4 runners.
+1. Pick the repository family from Section 2 (Kotlin + `gradlew` → `native-android`; `.xcodeproj` → `native-ios`; `expo` in `package.json` → `expo-app`; Fastify/Postgres → `node-backend`; Vite/Next/Astro → `web-app`).
+2. In GitHub → **Actions → New workflow**, pick the matching **Althea \<family\> CI** template from `workflow-templates/`.
+3. Add `sonar-project.properties` at the repo root with `sonar.projectKey=althea-<name>`.
+4. Open a PR and verify **`ci / gate`** is green. The nightly coverage audit flags any repository that drifts from `@v1`.
