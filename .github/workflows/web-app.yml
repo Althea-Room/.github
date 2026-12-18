@@ -29,6 +29,8 @@ permissions: {}
 jobs:
   guard:
     if: ${{ !inputs.nested }}
+    permissions:
+      contents: read
     uses: Althea-Room/.github/.github/workflows/guard.yml@ci/unified-v1
 
   check:
@@ -38,7 +40,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      packages: read
     concurrency:
       group: web-${{ github.repository }}-${{ inputs.dir }}-${{ github.head_ref || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}

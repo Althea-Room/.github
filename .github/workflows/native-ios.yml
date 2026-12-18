@@ -28,6 +28,8 @@ permissions: {}
 
 jobs:
   guard:
+    permissions:
+      contents: read
     uses: Althea-Room/.github/.github/workflows/guard.yml@ci/unified-v1
 
   build:

@@ -18,6 +18,8 @@ permissions: {}
 
 jobs:
   guard:
+    permissions:
+      contents: read
     uses: Althea-Room/.github/.github/workflows/guard.yml@ci/unified-v1
 
   check:
@@ -27,7 +29,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      packages: read
     concurrency:
       group: expo-${{ github.repository }}-${{ github.head_ref || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
