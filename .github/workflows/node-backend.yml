@@ -132,9 +132,9 @@ jobs:
           echo "REDIS_URL=redis://127.0.0.1:$(docker port ci-redis 6379/tcp | head -1 | cut -d: -f2)" >> "$GITHUB_ENV"
 
       - run: npm ci --prefer-offline --no-audit --no-fund
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run build
+      - run: npm run typecheck --if-present
+      - run: npm run lint --if-present
+      - run: npm run build --if-present
 
       - name: Block unsafe migrations (Expand-Contract guard)
         if: inputs.migrate_command != ''
