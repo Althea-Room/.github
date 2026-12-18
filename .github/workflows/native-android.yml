@@ -78,6 +78,7 @@ jobs:
     with:
       dir: ${{ inputs.website_dir }}
       nested: true
+      sonar: false
     secrets: inherit
 
   gate:
