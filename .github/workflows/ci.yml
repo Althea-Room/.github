@@ -32,5 +32,5 @@ jobs:
           tar -xzf al.tgz actionlint
           ./actionlint -color
       - name: zizmor (workflow security)
-        run: pipx run zizmor==1.33.1 --min-severity high .github/workflows
+        run: pipx run zizmor==1.33.1 --config .github/zizmor.yml --min-severity high .github/workflows
       - run: npm test

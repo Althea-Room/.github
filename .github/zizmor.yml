@@ -2,4 +2,5 @@ rules:
   unpinned-uses:
     config:
       policies:
-        Althea-Room/.github: ref-pin
+        Althea-Room/*: ref-pin
+        "*": hash-pin
