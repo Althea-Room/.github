@@ -42,12 +42,14 @@ jobs:
           echo "$bin" >> "$GITHUB_PATH"
 
       - name: Secrets
-        run: gitleaks dir . --redact --no-banner --exit-code 1
+        run: gitleaks dir . --redact -v --no-banner --exit-code 1
 
       - name: Vulnerable dependencies
         run: |
+          cfg=()
+          [ -f osv-scanner.toml ] && cfg=(--config=osv-scanner.toml)
           set +e
-          osv-scanner scan source --recursive .
+          osv-scanner scan source "${cfg[@]}" --recursive .
           code=$?
           set -e
           # 128 means no lockfile was found (Swift-only repos); that is not a failure.
